@@ -1,0 +1,471 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Department {
+  PRODUCT
+  ENGINEERING
+  BRAND
+  BUSINESS_ANALYSIS
+  CROSS_CUTTING
+}
+
+enum TaskModule {
+  PRODUCT
+  ENGINEERING
+  BRAND
+  BUSINESS_ANALYSIS
+}
+
+enum EngineeringDiscipline {
+  FRONTEND
+  BACKEND
+  CLOUD_DEVOPS
+  QA
+}
+
+enum ProductTaskStatus {
+  DRAFT
+  ASSIGNED
+  IN_PROGRESS
+  SUBMITTED_FOR_REVIEW
+  LEAD_APPROVED
+  CPO_APPROVED
+  DONE
+  REJECTED
+  REWORK
+}
+
+enum EngineeringTaskStatus {
+  BACKLOG
+  ASSIGNED
+  IN_PROGRESS
+  READY_FOR_REVIEW
+  LEAD_APPROVED
+  CTO_APPROVED
+  DONE
+  REOPENED
+  REWORK_REQUESTED
+}
+
+enum ApprovalLevel {
+  LEAD
+  CHIEF
+}
+
+enum ApprovalDecision {
+  APPROVED
+  REJECTED
+  REWORK_REQUESTED
+}
+
+enum ProjectStatus {
+  DRAFT
+  ACTIVE
+  ON_HOLD
+  COMPLETED
+  CANCELLED
+}
+
+enum ChangeRequestType {
+  SCOPE
+  TIMELINE
+  BUDGET
+  RESOURCE
+}
+
+enum ChangeRequestStatus {
+  DRAFT
+  SUBMITTED
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+  DEFERRED
+}
+
+enum CABOutcome {
+  APPROVED
+  APPROVED_WITH_CONDITIONS
+  REJECTED
+  DEFERRED
+}
+
+enum CABVoteValue {
+  YES
+  NO
+  ABSTAIN
+}
+
+enum NotificationChannel {
+  IN_APP
+  EMAIL
+  SLACK
+}
+
+enum ScanStatus {
+  PENDING
+  CLEAN
+  QUARANTINED
+}
+
+enum TaskDependencyType {
+  BLOCKS
+  RELATES_TO
+}
+
+enum IntegrationType {
+  GITHUB
+  SLACK
+  EMAIL
+  FIGMA
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  passwordHash String?
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  assignedTasks      Task[]
+  taskApprovals      TaskApproval[]
+  comments           Comment[]
+  attachments        Attachment[]
+  auditLogs          AuditLog[]
+  projectMemberships ProjectMember[]
+  ownedProjects      Project[]      @relation("ProjectOwner")
+  notifications      Notification[]
+  notificationPrefs  NotificationPreference[]
+  raisedRequests     ChangeRequest[]
+  chairedMeetings    CABMeeting[]
+  cabVotes           CABVote[]
+  userRoles          UserRole[]
+  createdApiKeys     ApiKey[]
+  risks              Risk[]
+}
+
+model Role {
+  id         String   @id @default(cuid())
+  name       String   @unique
+  department Department?
+
+  users       UserRole[]
+  reportingTo ReportingLine[] @relation("ReportsTo")
+  subordinates ReportingLine[] @relation("Role")
+}
+
+model UserRole {
+  userId String
+  roleId String
+  user   User @relation(fields: [userId], references: [id])
+  role   Role @relation(fields: [roleId], references: [id])
+
+  @@id([userId, roleId])
+}
+
+model Department {
+  id          String @id @default(cuid())
+  name        String @unique
+  chiefRoleId String
+}
+
+model ReportingLine {
+  id              String @id @default(cuid())
+  roleId          String
+  reportsToRoleId String
+  role            Role   @relation("Role", fields: [roleId], references: [id])
+  reportsTo       Role   @relation("ReportsTo", fields: [reportsToRoleId], references: [id])
+}
+
+model Project {
+  id              String        @id @default(cuid())
+  name            String
+  status          ProjectStatus @default(DRAFT)
+  productOwnerId  String
+  templateId      String?
+  targetStartDate DateTime?
+  targetEndDate   DateTime?
+  createdAt       DateTime      @default(now())
+
+  productOwner      User             @relation("ProjectOwner", fields: [productOwnerId], references: [id])
+  template          ProjectTemplate? @relation(fields: [templateId], references: [id])
+  members           ProjectMember[]
+  tasks             Task[]
+  changeRequests    ChangeRequest[]
+  portfolioSnapshots PortfolioSnapshot[]
+  risks             Risk[]
+  milestones        Milestone[]
+}
+
+model ProjectMember {
+  id            String   @id @default(cuid())
+  projectId     String
+  userId        String
+  role          String
+  isLoan        Boolean  @default(false)
+  allocationPct Int      @default(100)
+  startDate     DateTime?
+  endDate       DateTime?
+
+  project Project @relation(fields: [projectId], references: [id])
+  user    User    @relation(fields: [userId], references: [id])
+
+  @@unique([projectId, userId, role])
+}
+
+model ProjectTemplate {
+  id               String @id @default(cuid())
+  name             String @unique
+  defaultMilestones Json?
+  defaultRoles     Json?
+
+  projects Project[]
+}
+
+model Task {
+  id          String   @id @default(cuid())
+  projectId   String
+  module      TaskModule
+  discipline  EngineeringDiscipline?
+  title       String
+  description String?
+  status      String
+  assigneeId  String?
+  dueDate     DateTime?
+  branchUrl   String?
+  prUrl       String?
+  commitSha   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  project      Project          @relation(fields: [projectId], references: [id])
+  assignee     User?            @relation(fields: [assigneeId], references: [id])
+  approvals    TaskApproval[]
+  dependencies TaskDependency[] @relation("TaskDependencies")
+  dependedBy   TaskDependency[] @relation("TaskDependents")
+  comments     Comment[]
+  attachments  Attachment[]
+  assignments  TaskAssignment[]
+}
+
+model TaskAssignment {
+  id            String   @id @default(cuid())
+  taskId        String
+  userId        String
+  assignedById  String
+  assignedAt    DateTime @default(now())
+
+  task Task @relation(fields: [taskId], references: [id])
+  user User @relation(fields: [userId], references: [id])
+}
+
+model TaskApproval {
+  id         String           @id @default(cuid())
+  taskId     String
+  approverId String
+  level      ApprovalLevel
+  decision   ApprovalDecision
+  comment    String?
+  decidedAt  DateTime         @default(now())
+
+  task     Task @relation(fields: [taskId], references: [id])
+  approver User @relation(fields: [approverId], references: [id])
+}
+
+model TaskDependency {
+  id              String             @id @default(cuid())
+  taskId          String
+  dependsOnTaskId String
+  type            TaskDependencyType
+
+  task       Task @relation("TaskDependencies", fields: [taskId], references: [id])
+  dependsOn Task @relation("TaskDependents", fields: [dependsOnTaskId], references: [id])
+}
+
+model Comment {
+  id              String   @id @default(cuid())
+  parentType      String
+  parentId        String
+  authorId        String
+  body            String
+  mentionedUserIds Json?
+  createdAt       DateTime @default(now())
+
+  author User @relation(fields: [authorId], references: [id])
+}
+
+model Attachment {
+  id            String     @id @default(cuid())
+  parentType    String
+  parentId      String
+  fileUrl       String
+  fileType      String
+  scanStatus    ScanStatus @default(PENDING)
+  uploadedById  String
+  createdAt     DateTime   @default(now())
+
+  uploader User @relation(fields: [uploadedById], references: [id])
+}
+
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  type      String
+  payload   Json
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId, createdAt])
+}
+
+model NotificationPreference {
+  id              String             @id @default(cuid())
+  userId          String
+  eventType       String
+  channel         NotificationChannel
+  enabled         Boolean            @default(true)
+  quietHoursStart Int?
+  quietHoursEnd   Int?
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@unique([userId, eventType, channel])
+}
+
+model ChangeRequest {
+  id             String              @id @default(cuid())
+  projectId      String
+  raisedById     String
+  type           ChangeRequestType
+  description    String
+  impactSummary  String?
+  status         ChangeRequestStatus @default(SUBMITTED)
+
+  project  Project      @relation(fields: [projectId], references: [id])
+  raisedBy User         @relation(fields: [raisedById], references: [id])
+  decision CABDecision?
+}
+
+model CABMeeting {
+  id          String   @id @default(cuid())
+  date        DateTime
+  chairUserId String
+  attendeeIds Json
+
+  chair     User          @relation(fields: [chairUserId], references: [id])
+  decisions CABDecision[]
+}
+
+model CABDecision {
+  id                   String        @id @default(cuid())
+  changeRequestId      String        @unique
+  meetingId            String
+  outcome              CABOutcome
+  conditionsStructured Json?
+  conditionsText       String?
+  publishedAt          DateTime?
+  correctsDecisionId   String?
+
+  changeRequest ChangeRequest @relation(fields: [changeRequestId], references: [id])
+  meeting       CABMeeting    @relation(fields: [meetingId], references: [id])
+  decisions     CABVote[]
+}
+
+model CABVote {
+  id         String       @id @default(cuid())
+  decisionId String
+  meetingId  String
+  voterId    String
+  vote       CABVoteValue
+
+  decision CABDecision @relation(fields: [decisionId], references: [id])
+  voter    User        @relation(fields: [voterId], references: [id])
+
+  @@unique([decisionId, voterId])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String
+  entityType String
+  entityId   String
+  oldValue   Json?
+  newValue   Json?
+  ipAddress  String
+  createdAt  DateTime @default(now())
+
+  actor User @relation(fields: [actorId], references: [id])
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
+
+model PortfolioSnapshot {
+  id                  String   @id @default(cuid())
+  projectId           String
+  date                DateTime
+  velocity            Float?
+  budgetBurnPct       Float?
+  onTimePct           Float?
+  riskScore           Float?
+  launchReadinessScore Float?
+
+  project Project @relation(fields: [projectId], references: [id])
+
+  @@unique([projectId, date])
+}
+
+model Risk {
+  id          String @id @default(cuid())
+  projectId   String
+  title       String
+  severity    String
+  ownerId     String
+  mitigation  String?
+  status      String @default("OPEN")
+
+  project Project @relation(fields: [projectId], references: [id])
+  owner   User    @relation(fields: [ownerId], references: [id])
+}
+
+model Milestone {
+  id          String   @id @default(cuid())
+  projectId   String
+  title       String
+  targetDate  DateTime
+  completedAt DateTime?
+
+  project Project @relation(fields: [projectId], references: [id])
+}
+
+model Integration {
+  id            String          @id @default(cuid())
+  type          IntegrationType
+  config        Json
+  connectedById String
+  isActive      Boolean         @default(true)
+
+  apiKeys ApiKey[]
+}
+
+model ApiKey {
+  id            String    @id @default(cuid())
+  integrationId String?
+  name          String
+  hashedKey     String    @unique
+  scopes        Json
+  createdById   String
+  expiresAt     DateTime?
+  revokedAt     DateTime?
+
+  creator     User        @relation(fields: [createdById], references: [id])
+  integration Integration? @relation(fields: [integrationId], references: [id])
+}
